@@ -1,0 +1,8 @@
+node_modules/
+session/
+data/
+temp/*
+!temp/.keep
+bot.log
+.env
+*.zip
