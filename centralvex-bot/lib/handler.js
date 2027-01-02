@@ -460,17 +460,15 @@ export async function handle(sock, m, options = {}) {
       `TEL;type=CELL;type=VOICE;waid=${num}:+${num}`,
       'END:VCARD'
     ].join('\n')
+    // Permintaan Bos: HANYA kartu kontak, tanpa pesan teks tambahan.
     try {
-      await sock.sendMessage(m.chat, {
+      return await sock.sendMessage(m.chat, {
         contacts: { displayName: 'Centralvex Owner', contacts: [{ displayName: 'Centralvex Owner', vcard }] }
       }, { quoted: m })
     } catch (e) {
       console.log('[owner] kirim kartu kontak gagal:', short(e))
+      return sock.sendMessage(m.chat, { text: '❌ Gagal kirim kontak owner.' }, { quoted: m })
     }
-    // cadangan teks polos (tanpa tombol) supaya kontak tetap bisa diklik
-    return sock.sendMessage(m.chat, {
-      text: `👑 *Owner Cench Bot: Centralvex*\n📞 https://wa.me/${num}\nMau premium / akses .bot / tanya-tanya, langsung chat Bos ya kak.`
-    }, { quoted: m })
   }
   if (cmd === 'bot') {
     const cinfo = ctxOf(m)
@@ -1624,14 +1622,6 @@ export async function handle(sock, m, options = {}) {
     return reply(`⏱️ Bot jalan selama: ${h} jam ${mnt} menit ${detik} detik`)
   }
 
-  // .owner : kirim kontak owner sebagai vCard
-  if (cmd === 'owner') {
-    const num = String(config.owner || '').replace(/\D/g, '')
-    const vcard = ['BEGIN:VCARD', 'VERSION:3.0', 'N:Centralvex;Owner;;;', 'FN:Centralvex Owner', `TEL;type=CELL;type=VOICE;waid=${num}:+${num}`, 'END:VCARD'].join('\n')
-    await sock.sendMessage(m.chat, { contacts: { displayName: 'Centralvex Owner', contacts: [{ displayName: 'Centralvex Owner', vcard }] } }, { quoted: m }).catch((e) => console.log('[owner] kartu kontak gagal:', short(e)))
-    return sock.sendMessage(m.chat, { text: `👑 *Owner Cench Bot: Centralvex*\n📞 https://wa.me/${num}` }, { quoted: m })
-  }
-
   // .game : daftar game / mulai game teks (suit battle, tebak angka)
   if (cmd === 'game') {
     const sub = (args[0] || '').toLowerCase()
@@ -1644,3 +1634,4 @@ export async function handle(sock, m, options = {}) {
     return replyMenu(` *MINI GAME*\n${list}`)
   }
 }
+
