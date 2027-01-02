@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url'
 import { downloadMediaMessage, downloadContentFromMessage } from './baileys-adapter.js'
 import pino from 'pino'
 import config from '../config.js'
-import { sendMenu, sendListMenu, BANNER, BANNER_VIDEO, channelContext, channelCardMode } from './menu.js'
+import { sendMenu, sendListMenu, contactButton, OWNER_NUMBER, BANNER, BANNER_VIDEO, channelContext, channelCardMode } from './menu.js'
 import { runGroupCommand } from './groupevents.js'
 import { runC1 } from './privacy.js'
 import { createJadibot, isMessageForwardingEnabled, setMessageForwardingEnabled } from './jadibot.js'
@@ -19,6 +19,7 @@ import { toQc, QC_COLORS } from './qc.js'
 import { GAME_LIST, startSuit, startTebak, startTebakKata, startMathQuiz, routeGameInput, createChallenge, getChallenge, clearChallenge, startMultiSuit, abortMultiSuit, setMultiPick, leaderboardText, recordWin, recordLose, loadStats, getStats } from './games.js'
 import { sendSlot } from './slots.js'
 import { handleBotCommand, routeBotPending, isBotAccessUser } from './bot-agent.js'
+import { runCrmCommand } from './crm.js'
 import { runHd } from './imagehd.js'
 import { runRate } from './rate.js'
 import { runJodoh } from './jodoh.js'
@@ -70,9 +71,9 @@ function customGroups() {
   return Object.entries(groups).map(([cat, names]) => [`📌 ${cat}`, names.sort()])
 }
 
-const OWNER_CMDS = new Set(['menuowner', 'setbanner', 'setmenu', 'allmenu', 'antidelete', 'antiedit', 'rvo', 'addprem', 'undprem', 'listprem', 'self', 'stcmode', 'update', 'restart', 'logs', 'tagall', 'hidetag', 'listgc', 'replystc', 'save', 'testfunc', 'listfunc', 'delfunc', 'teruskanpesan', 'addmenu', 'c1', 'channelcard', 'htmladd', 'htmldel'])
+const OWNER_CMDS = new Set(['menuowner', 'setbanner', 'setmenu', 'allmenu', 'antidelete', 'antiedit', 'rvo', 'addprem', 'undprem', 'listprem', 'self', 'stcmode', 'update', 'restart', 'logs', 'tagall', 'hidetag', 'listgc', 'replystc', 'save', 'testfunc', 'listfunc', 'delfunc', 'teruskanpesan', 'addmenu', 'c1', 'channelcard', 'htmladd', 'htmldel', 'crm', 'sc'])
 const PREM_CMDS = new Set(['hd', 'stcaudio', 'download', 'brat', 'bratvid', 'stc', 'mp3', 'qc', 'play', 'playvid', 'pinterest', 'getcode'])
-const PUBLIC_CMDS = new Set(['downloader', 'adminmenu', 'kick', 'setwelcome', 'setgoodbye', 'autoaddprem', 'autoadd', 'menumedia', 'menugame', 'menugroup', 'menu', 'game', 'slot', 'suit', 'leaderboard', 'react', 'cekidgc', 'cekidch', 'runtime', 'owner', 'jadibot', 'bot', 'adminbadge', 'admintag', 'badge', 'adminbagde', 'html', 'menuhtml', 'gtabangkrut', 'ganteng', 'cantik', 'jodoh', 'tts', 'say', 'tictactoe', ...(config.publicCmds || [])])
+const PUBLIC_CMDS = new Set(['downloader', 'adminmenu', 'kick', 'setwelcome', 'setgoodbye', 'autoaddprem', 'autoadd', 'menumedia', 'menugame', 'menugroup', 'menu', 'game', 'slot', 'suit', 'leaderboard', 'react', 'cekidgc', 'cekidch', 'runtime', 'owner', 'jadibot', 'bot', 'owner', 'adminbadge', 'admintag', 'badge', 'adminbagde', 'html', 'menuhtml', 'gtabangkrut', 'ganteng', 'cantik', 'jodoh', 'tts', 'say', 'tictactoe', ...(config.publicCmds || [])])
 
 const getText = (msg) => {
   const direct = msg?.conversation || msg?.extendedTextMessage?.text ||
@@ -420,11 +421,32 @@ export async function handle(sock, m, options = {}) {
   if (cmd !== 'bot' && Date.now() - (cool.get(ck) || 0) < 2500) return   // anti spam (.bot punya rate limit sendiri)
   cool.set(ck, Date.now())
 
-  const reply = (t) => sock.sendMessage(m.chat, { text: t }, { quoted: m })
-  // respon menu selalu pakai kartu saluran (link biru Centralvex • Md + tombol Lihat saluran)
-  const replyMenu = async (t) => sock.sendMessage(m.chat, { text: t, contextInfo: await channelContext(sock) }, { quoted: m })
+  // semua respon teks bot ada tombol Contact Owner-nya
+  const reply = async (t) => {
+    try {
+      return await sock.sendMessage(m.chat, contactButton(t), { quoted: m })
+    } catch {
+      return sock.sendMessage(m.chat, { text: t }, { quoted: m })
+    }
+  }
+  // respon menu: tombol Contact Owner + kartu saluran (kalau diaktifkan)
+  const replyMenu = async (t) => {
+    const contextInfo = await channelContext(sock)
+    try {
+      return await sock.sendMessage(m.chat, contactButton(t, contextInfo ? { contextInfo } : {}), { quoted: m })
+    } catch {
+      return sock.sendMessage(m.chat, { text: t, ...(contextInfo ? { contextInfo } : {}) }, { quoted: m })
+    }
+  }
   const react = (e) => sock.sendMessage(m.chat, { react: { text: e, key: m.key } })
 
+  if (cmd === 'owner') {
+    const vcard = 'BEGIN:VCARD\nVERSION:3.0\nFN:Centralvex Owner\nTEL;type=CELL;type=VOICE;waid=' + OWNER_NUMBER + ':+' + OWNER_NUMBER + '\nEND:VCARD'
+    await sock.sendMessage(m.chat, {
+      contacts: { displayName: 'Centralvex Owner', contacts: [{ vcard }] }
+    }, { quoted: m }).catch(() => {})
+    return reply(`👑 *Owner Cench Bot: Centralvex*\n📞 wa.me/${OWNER_NUMBER}\nMau premium / akses .bot / tanya-tanya, langsung chat Bos ya kak.`)
+  }
   if (cmd === 'bot') {
     const cinfo = ctxOf(m)
     return handleBotCommand({
@@ -443,6 +465,11 @@ export async function handle(sock, m, options = {}) {
   }
 
   if (OWNER_CMDS.has(cmd) && !isOwner) return reply('❌ Khusus owner.')
+
+  // .crm / .sc : inspect + relay pesan yang di-reply, khusus owner
+  if (cmd === 'crm' || cmd === 'sc') {
+    return runCrmCommand({ sock, m, args, isOwner, reply, prefix: config.prefix, mode: cmd })
+  }
   if (PREM_CMDS.has(cmd) && !PUBLIC_CMDS.has(cmd) && !isOwner && !isSubbot) {
     if (!premId) return reply(`❌ Fitur ini khusus Premium.\nHubungi owner: wa.me/${config.owner}`)
     if (!usePremium(db, premId)) return reply(`❌ Jatah pemakaian fitur Premium kamu sudah habis.\nHubungi owner: wa.me/${config.owner} untuk nambah.`)
@@ -641,7 +668,7 @@ export async function handle(sock, m, options = {}) {
   if (cmd === 'adminmenu') return replyMenu(adminMenuText())
   if (cmd === 'menugame') return replyMenu('🎮 *MENU GAME*\n.game\n.game suit\n.game tebak\n.game kata\n.game mtk\n.slot\n.tictactoe\n.ganteng @tag\n.cantik @tag\n.jodoh @tag @tag\n.tts cowok/cewek teks\n.gtabangkrut\n.html\n.suit @tag\n.leaderboard')
   if (cmd === 'menugroup') return replyMenu('👥 *MENU GRUP*\n.cekidgc\n.cekidch\n.tagall\n.hidetag\n.kick\n.setwelcome\n.setgoodbye\n.autoadd')
-  if (cmd === 'menuowner') return replyMenu('👑 *MENU OWNER*\n.bot <suruh apa saja> (AI/web/video/APK/tampilan)\n.bot add akses 62xxx\n.addprem\n.undprem\n.listprem\n.self\n.setbanner (foto) / .setbanner video\n.listgc\n.setmenu\n.allmenu\n.channelcard\n.c1\n.addmenu\n.htmladd\n.htmldel\n.antidelete\n.antiedit\n.rvo\n.stcmode\n.update\n.restart\n.logs\n.save\n.testfunc\n.listfunc\n.delfunc\n.teruskanpesan on/off\n$ <kode JavaScript>')
+  if (cmd === 'menuowner') return replyMenu('👑 *MENU OWNER*\n.bot <suruh apa saja> (AI/web/video/APK/tampilan)\n.bot add akses 62xxx\n.addprem\n.undprem\n.listprem\n.self\n.setbanner (foto) / .setbanner video\n.listgc\n.setmenu\n.allmenu\n.channelcard\n.c1\n.addmenu\n.htmladd\n.htmldel\n.antidelete\n.antiedit\n.rvo\n.stcmode\n.update\n.restart\n.logs\n.save\n.testfunc\n.listfunc\n.delfunc\n.teruskanpesan on/off\n.crm (reply pesan: ringkasan + file raw)\n.crm -raw (reply pesan: raw JSON)\n.crm relay (reply pesan: kirim ulang, ID baru)\n.sc (reply pesan bot: file struktur pesannya)\n$ <kode JavaScript>')
 
   // ---- .allmenu: semua perintah bot (menu bawaan + semua kategori library AI/Bot/dll)
   // dijadikan SATU pesan panjang, tapi tetap dipisah per kategori biar gampang dibaca ----

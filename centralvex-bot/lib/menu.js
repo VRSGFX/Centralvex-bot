@@ -23,7 +23,7 @@ export const menuCategories = [
   [' 🤖`𝗠𝗲𝗻𝘂 𝗝𝗔𝗗𝗜𝗕𝗢𝗧` ', ['jadibot']],
   [' ⬇️`𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗘𝗥` ', ['downloader', 'play', 'music']],
   [' 🛡️`𝗠𝗲𝗻𝘂 𝗔𝗗𝗠𝗜𝗡` ', ['adminmenu', 'kick', 'setwelcome', 'setgoodbye', 'autoadd']],
-  [' 👑`𝗠𝗲𝗻𝘂 𝗢𝗪𝗡𝗘𝗥` ', ['menuowner', 'setbanner', 'setmenu', 'allmenu']]
+  [' 👑`𝗠𝗲𝗻𝘂 𝗢𝗪𝗡𝗘𝗥` ', ['menuowner', 'setbanner', 'setmenu', 'allmenu', 'crm', 'sc']]
 ]
 
 function formatUptime(seconds = process.uptime()) {
@@ -232,7 +232,8 @@ const DESC_ID = {
   setgoodbye: 'Atur pesan member keluar', autoadd: 'Member baru auto premium',
   adminbadge: 'Tampilkan badge admin grup', setbanner: 'Ganti banner menu (owner)',
   setmenu: 'Atur menu (owner)', allmenu: 'Semua perintah (owner)', addprem: 'Tambah premium (owner)',
-  self: 'Mode self/public (owner)', testfunc: 'Tes fungsi tersimpan (owner)'
+  self: 'Mode self/public (owner)', testfunc: 'Tes fungsi tersimpan (owner)',
+  crm: 'Inspect pesan reply: ringkasan + file raw (owner)', sc: 'File struktur pesan bot yang di-reply (owner)'
 }
 const rowOf = (prefix, name, desc) => ({
   title: `${prefix}${name}`,
@@ -254,7 +255,7 @@ export function buildMenuSections({ prefix = config.prefix || '.', isOwner = fal
     { title: '🎮 Game', rows: ['game', 'slot', 'tictactoe', 'ganteng', 'cantik', 'jodoh', 'tts', 'suit', 'leaderboard'].map(n => rowOf(prefix, n)) },
     { title: '🌐 HTML', rows: ['html', 'gtabangkrut', ...(isOwner ? ['htmladd', 'htmldel'] : [])].map(n => rowOf(prefix, n)) },
     { title: '👥 Grup & Admin', rows: [rowOf(prefix, 'menugroup'), rowOf(prefix, 'adminbadge'), rowOf(prefix, 'kick'), rowOf(prefix, 'setwelcome'), rowOf(prefix, 'setgoodbye'), ...fromCats(['admin'], 5)] },
-    ...(isOwner ? [{ title: '👑 Owner', rows: ['bot', 'menuowner', 'addprem', 'self', 'allmenu', 'testfunc'].map(n => rowOf(prefix, n)) }] : [])
+    ...(isOwner ? [{ title: '👑 Owner', rows: ['bot', 'menuowner', 'addprem', 'self', 'allmenu', 'testfunc', 'crm', 'sc'].map(n => rowOf(prefix, n)) }] : [])
   ]
   // WhatsApp: maksimal 10 section & 100 baris; buang duplikat rowId.
   const seen = new Set()
@@ -264,6 +265,18 @@ export function buildMenuSections({ prefix = config.prefix || '.', isOwner = fal
   })).filter(s => s.rows.length)
 }
 
+// Tombol Contact Owner untuk SEMUA respon teks bot. Diklik -> terkirim
+// ".owner" -> handler membalas kartu kontak owner.
+export const OWNER_NUMBER = OWNER_WA
+export function contactButton(text, extra = {}) {
+  return {
+    text,
+    footer: 'Cench Bot • Powered by Centralvex',
+    nativeFlow: [{ text: '📞 Contact Owner', id: '.owner' }],
+    ...extra
+  }
+}
+
 export async function sendListMenu(sock, m, pushname = 'User', options = {}) {
   const jid = m?.chat || m?.key?.remoteJid
   if (!jid) return null
@@ -271,19 +284,14 @@ export async function sendListMenu(sock, m, pushname = 'User', options = {}) {
   const mentions = senderJid ? [senderJid] : []
   const info = getMenuText({ pushname, mentionTag: digitsOf(senderJid), showCategories: false, ...options })
   const sections = buildMenuSections({ isOwner: options.isOwner, menuData: options.menuData })
-  // Banner dulu (kalau ada), lalu pesan list-nya — tampilannya kayak contoh:
-  // gambar + info bot + tombol List Menu.
-  let text = info + '\n\n👇 Ketuk *List Menu* di bawah buat pilih perintah. Sekali pilih, perintahnya langsung jalan.'
-  if (fs.existsSync(BANNER)) {
-    try {
-      await sock.sendMessage(jid, { image: fs.readFileSync(BANNER), caption: info, mentions }, { quoted: m })
-      text = '👇 Ketuk *List Menu* di bawah buat pilih perintah. Sekali pilih, perintahnya langsung jalan.'
-    } catch (err) {
-      console.error('[MENU LIST BANNER ERROR]', err?.message || err)
-    }
-  }
+  const caption = info + '\n\n👇 Ketuk *List Menu* di bawah buat pilih perintah. Sekali pilih, perintahnya langsung jalan.'
+  // SATU pesan saja: banner + caption info + tombol List Menu menyatu,
+  // kayak contoh XemoBot. Tanpa banner, teks info + tombol yang sama.
+  const content = fs.existsSync(BANNER)
+    ? { image: fs.readFileSync(BANNER), caption }
+    : { text: caption }
   return sock.sendMessage(jid, {
-    text,
+    ...content,
     footer: 'Cench Bot • Powered by Centralvex',
     title: 'List Menu',
     buttonText: 'List Menu',
