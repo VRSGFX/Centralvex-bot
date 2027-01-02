@@ -9,8 +9,9 @@ const fetchT = (url, opt = {}, ms = 20000) => fetch(url, { ...opt, signal: Abort
 const short = (e) => String(e?.message || e).slice(0, 60)
 
 // .play <judul> : cari lagu di YouTube lalu unduh audionya.
-//   1) cari: YouTube Data API (pakai YT_API_KEY) -> kalau gagal/kosong pakai yt-search (tanpa key)
-//   2) unduh: downloadYouTube (social-dl) -> kalau gagal pakai API Neoxr
+//   Jalur utama yt-dlp (ytsearch langsung + ekstrak mp3, beberapa percobaan
+//   client), cadangan API Neoxr. Scraper lama yang error-nya panjang dan
+//   package downloader yang sudah ditarik dari npm tidak dipakai lagi.
 import { createRequire } from 'module'
 const requireCjs = createRequire(import.meta.url)
 const NEOXR_APIKEY = 'qGZ4tq'
@@ -89,55 +90,94 @@ function hasYtDlp() {
     execFile('yt-dlp', ['--version'], { timeout: 8000 }, (err) => { ytdlpOk = !err; resolve(ytdlpOk) })
   })
 }
-function ytdlpAudio(url) {
+function ytdlpAudio(target, extraArgs = []) {
   const base = tmp('x').replace(/\.x$/, '')
   return new Promise((resolve, reject) => {
     execFile('yt-dlp', [
       '-x', '--audio-format', 'mp3', '--audio-quality', '5', '--no-playlist', '--no-warnings',
-      '--max-filesize', '60M', '--socket-timeout', '20', '-o', `${base}.%(ext)s`, url
+      '--max-filesize', '60M', '--socket-timeout', '20', '--retries', '2', '--fragment-retries', '2', '--js-runtimes', 'node',
+      ...extraArgs, '-o', `${base}.%(ext)s`, target
     ], { timeout: 150000, maxBuffer: 1024 * 1024 * 8 }, (err, _out, stderr) => {
-      if (err) return reject(new Error(String(stderr || err.message).trim().split('\n').filter(Boolean).pop()?.slice(0, 140) || 'yt-dlp gagal'))
+      if (err) {
+        console.log('[play] yt-dlp gagal:', String(stderr || err.message).trim().split('\n').filter(Boolean).pop()?.slice(0, 200))
+        clean(`${base}.mp3`)
+        return reject(new Error('yt-dlp gagal'))
+      }
+      if (!fs.existsSync(`${base}.mp3`) || !fs.statSync(`${base}.mp3`).size) return reject(new Error('yt-dlp hasil kosong'))
       resolve(`${base}.mp3`)
     })
   })
 }
 
+// Beberapa cara yt-dlp mengambil audio YouTube; client android/ios sering
+// lolos saat client web kena blokir/bot-check di IP server.
+const YTDLP_ATTEMPTS = [
+  [],
+  ['--extractor-args', 'youtube:player_client=android,web'],
+  ['--extractor-args', 'youtube:player_client=ios,web']
+]
+async function ytdlpAudioAny(target) {
+  let lastErr
+  for (const extra of YTDLP_ATTEMPTS) {
+    try { return await ytdlpAudio(target, extra) } catch (e) { lastErr = e }
+  }
+  throw lastErr || new Error('yt-dlp gagal')
+}
+
 async function playViaYouTube(query) {
-  const video = await searchYouTube(query)
-  const url = `https://youtu.be/${video.id}`
   const reasons = []
-  const result = (file, duration) => ({
-    title: video.title, author: video.author, duration: video.duration && video.duration !== '-' ? video.duration : duration,
-    audioUrl: file, tmpFile: file, thumb: video.thumb, url
-  })
+  const fmtDur = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`
 
-  // 1) yt-dlp (paling andal kalau terpasang)
-  if (await hasYtDlp()) {
-    let raw
-    try {
-      raw = await ytdlpAudio(url)
-      const n = await normalizeAudioFile(raw)
-      return result(n.file, `${Math.floor(n.duration / 60)}:${String(Math.floor(n.duration % 60)).padStart(2, '0')}`)
-    } catch (e) { reasons.push('yt-dlp: ' + short(e)) } finally { clean(raw) }
-  } else reasons.push('yt-dlp: tidak terpasang')
+  if (!(await hasYtDlp())) throw new Error('yt-dlp tidak terpasang')
 
-  // 2) social-dl
-  let raw2
+  // 1) ytsearch langsung lewat yt-dlp: tidak tergantung API pencarian.
+  //    Metadata diambil sekalian supaya caption tetap ada judul/channel.
+  let meta = null
   try {
-    const { downloadYouTube } = requireCjs('../src/Plugin/socialDl')
-    const dl = await downloadYouTube(`https://www.youtube.com/watch?v=${video.id}`, { audioOnly: true })
-    if (!dl?.buffer?.length) throw new Error('audio kosong')
-    raw2 = tmp('bin')
-    fs.writeFileSync(raw2, dl.buffer)
-    const n = await normalizeAudioFile(raw2)
-    return result(n.file, `${Math.floor(n.duration / 60)}:${String(Math.floor(n.duration % 60)).padStart(2, '0')}`)
-  } catch (e) {
-    reasons.push('social-dl: ' + short(e))
-  } finally { clean(raw2) }
+    const out = await new Promise((resolve, reject) => {
+      execFile('yt-dlp', ['--no-playlist', '--no-warnings', '--socket-timeout', '20', '--js-runtimes', 'node', '-J', `ytsearch1:${query}`],
+        { timeout: 60000, maxBuffer: 1024 * 1024 * 16 },
+        (err, stdout) => err ? reject(err) : resolve(stdout))
+    })
+    const j = JSON.parse(out)
+    meta = j.entries?.[0] || j
+  } catch (e) { console.log('[play] ytsearch metadata gagal:', short(e)) }
 
-  // pencarian sudah berhasil; simpan videonya supaya pemanggil bisa mencoba jalur unduh lain dengan link yang sama
+  const target = meta?.webpage_url || meta?.url || `ytsearch1:${query}`
+  let raw
+  try {
+    raw = await ytdlpAudioAny(target)
+    const n = await normalizeAudioFile(raw)
+    return {
+      title: meta?.title || query,
+      author: meta?.uploader || meta?.channel || '-',
+      duration: meta?.duration ? fmtDur(meta.duration) : fmtDur(n.duration),
+      audioUrl: n.file, tmpFile: n.file,
+      thumb: meta?.thumbnail || null,
+      url: meta?.webpage_url || null
+    }
+  } catch (e) { reasons.push('yt-dlp: ' + short(e)) } finally { clean(raw) }
+
+  // 2) pencarian terpisah (API/yt-search) lalu unduh URL videonya,
+  //    untuk kasus ytsearch1 memilih hasil yang tidak bisa diunduh.
+  let video = null
+  try {
+    video = await searchYouTube(query)
+    const url = `https://youtu.be/${video.id}`
+    let raw2
+    try {
+      raw2 = await ytdlpAudioAny(url)
+      const n = await normalizeAudioFile(raw2)
+      return {
+        title: video.title, author: video.author,
+        duration: video.duration && video.duration !== '-' ? video.duration : fmtDur(n.duration),
+        audioUrl: n.file, tmpFile: n.file, thumb: video.thumb, url
+      }
+    } finally { clean(raw2) }
+  } catch (e) { reasons.push('pencarian: ' + short(e)) }
+
   const err = new Error(reasons.join(' | '))
-  err.video = { ...video, url }
+  if (video) err.video = { ...video, url: `https://youtu.be/${video.id}` }
   throw err
 }
 

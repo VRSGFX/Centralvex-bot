@@ -434,8 +434,11 @@ export async function handle(sock, m, options = {}) {
   // semua respon teks bot ada tombol Contact Owner-nya
   const reply = async (t) => {
     try {
-      return await sock.sendMessage(m.chat, contactButton(t), { quoted: m })
-    } catch {
+      const sent = await sock.sendMessage(m.chat, contactButton(t), { quoted: m })
+      if (!sent) throw new Error('pesan tombol tidak terkirim')
+      return sent
+    } catch (e) {
+      console.log('[cvx] kirim tombol gagal, fallback teks:', short(e))
       return sock.sendMessage(m.chat, { text: t }, { quoted: m })
     }
   }
@@ -1363,31 +1366,12 @@ export async function handle(sock, m, options = {}) {
       }
       await react('✅')
     } catch (e) {
+      // Detail jalur yang gagal cukup di log; user menerima pesan singkat.
+      // Cadangan scraper lama sengaja tidak dipakai lagi: layanannya sudah
+      // mati dan error mentahnya panjang-panjang terkirim ke chat.
       console.log('[cvx] play gagal:', String(e?.message || e).slice(0, 300))
-      // cadangan: jalur unduh bawaan command play lain (beberapa layanan unduh bergantian).
-      // Kalau pencarian YouTube tadi sudah menemukan videonya, pakai link-nya supaya judulnya tepat.
-      const alt = getCentralvexCommand('play')
-      if (alt) {
-        try {
-          const target = e?.video?.url || argText
-          await react('🔄')
-          // audio dari command cadangan dicek & dikonversi ke MP3 asli dulu; yang rusak tidak pernah terkirim
-          const guard = Object.create(sock)
-          guard.sendMessage = async (jid, content, opts) => {
-            if (content?.audio && Buffer.isBuffer(content.audio)) {
-              const n = await normalizeAudioBuffer(content.audio)
-              try { return await sock.sendMessage(jid, { ...content, audio: n.buffer, mimetype: 'audio/mpeg' }, opts) } finally { clean(n.file) }
-            }
-            return sock.sendMessage(jid, content, opts)
-          }
-          await runCentralvexCommand(guard, m, alt, { args: [target], text: target, isOwner, reply, prefix: config.prefix })
-          return
-        } catch (e2) {
-          console.log('[cvx] play cadangan gagal:', String(e2?.message || e2).slice(0, 200))
-        }
-      }
       await react('❌')
-      reply('❌ Gagal ambil lagu: ' + String(e?.message || e).slice(0, 220))
+      reply(`❌ Lagu "${argText.trim().slice(0, 60)}" gagal diambil. Coba judul yang lebih spesifik, atau ulangi sebentar lagi ya.`)
     } finally { clean(song?.tmpFile) }
     return
   }
@@ -1634,4 +1618,3 @@ export async function handle(sock, m, options = {}) {
     return replyMenu(` *MINI GAME*\n${list}`)
   }
 }
-

@@ -1,4 +1,4 @@
-// .thenkiri / .movie — Thenkiri via social-dl
+// .thenkiri / .movie — Thenkiri (jalur lama dimatikan, package-nya sudah ditarik dari npm)
 // Supports metadata, episode listing, and public CDN upload (mp4 link, no direct send).
 
 const fs = require('fs/promises')
@@ -29,7 +29,10 @@ module.exports = {
     }
 
     try {
-      const dl = require('social-dl')
+      // Package downloader lama sudah ditarik dari npm; fitur Thenkiri
+      // dimatikan dengan pesan jelas, bukan crash nama package.
+      return reply('❌ Fitur .thenkiri lagi tidak tersedia. Coba .playvid <link video> atau .download <link> ya.')
+      const dl = null
 
       const downloadMatch = q.match(/^(.+?)\s+download$/i)
       const downloadRequested = Boolean(downloadMatch)

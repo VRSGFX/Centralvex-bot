@@ -24,7 +24,7 @@ module.exports = {
             const videoUrl = vid.url || `https://www.youtube.com/watch?v=${vid.videoId}`;
             await react('⬇️');
             const { buffer, mimetype } = await downloadYouTube(videoUrl);
-            if (!buffer?.length) throw new Error('social-dl returned an empty video.');
+            if (!buffer?.length) throw new Error('video kosong dari sumbernya.');
             const channelHandle = extractChannelHandle(vid.author);
             await sock.sendMessage(m.chat, {
                 video: buffer,

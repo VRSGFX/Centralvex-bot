@@ -25,7 +25,7 @@ module.exports = {
         await sock.sendMessage(m.chat, { react: { text: '🎵', key: m.key } });
         const progressMsg = await sock.sendMessage(m.chat, { text: '🎵 *Fetching TikTok...*\n\n🔍 Resolving URL...' });
         try {
-            await sock.sendMessage(m.chat, { text: '🎵 *Fetching TikTok...*\n\n▰▰▰▱▱▱▱▱▱▱ 30%\n\n🔍 Downloading with social-dl...', edit: progressMsg.key });
+            await sock.sendMessage(m.chat, { text: '🎵 *Fetching TikTok...*\n\n▰▰▰▱▱▱▱▱▱▱ 30%\n\n🔍 Mengunduh video...', edit: progressMsg.key });
             const media = await socialDl.downloadTikTok(url);
             await sock.sendMessage(m.chat, { text: '🎵 *Fetching TikTok...*\n\n▰▰▰▰▰▰▰▰▰▰ 100%\n\n🔍 Done!', edit: progressMsg.key });
             await sock.sendMessage(m.chat, { delete: progressMsg.key });

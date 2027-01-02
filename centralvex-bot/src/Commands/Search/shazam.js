@@ -233,7 +233,7 @@ async function sendDownload(sock, message, format, reply) {
         } else {
             media.fileName = `${cleanFileName(session.title)}.mp4`;
         }
-        await socialDl.sendDownloadedMedia(sock, message, media, `🎵 *${session.title}*\nDownloaded with social-dl`);
+        await socialDl.sendDownloadedMedia(sock, message, media, `🎵 *${session.title}*\nDiunduh oleh CentralVex`);
         await sock.sendMessage(message.chat, { react: { text: '✨', key: message.key } }).catch(() => {});
     } catch (error) {
         console.error(`[SHAZAM ${format.toUpperCase()} SOCIAL-DL]`, error?.stack || error);

@@ -49,8 +49,8 @@ module.exports = {
         } catch (error) {
             console.error(`[APPLE MUSIC ${stage.toUpperCase()}]`, error.stack || error.message || error);
             await reply(stage === 'download'
-                ? `Apple Music download failed: ${error.message || error}`
-                : 'The audio was prepared, but WhatsApp could not send it.');
+                ? '❌ Gagal ambil lagu Apple Music itu. Coba lagi sebentar lagi, atau pakai .music <judul lagu>.'
+                : '❌ Audionya sudah siap, tapi WhatsApp gagal mengirimnya. Coba lagi ya.');
         }
     }
 };

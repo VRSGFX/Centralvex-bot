@@ -27,19 +27,10 @@ export const getUrl = (text = '') => (text.match(/https?:\/\/\S+/i) || [])[0]
 
 export async function downloadVideo(url) {
   const out = tmp('mp4')
-  // Package social-dl sudah ditarik dari npm (latest = placeholder
-  // 0.0.1-security tanpa index.js), jadi jangan import di atas: itu bikin
-  // bot crash saat start. Coba social-dl kalau ada, kalau tidak pakai
-  // yt-dlp yang memang sudah dipasang di Dockerfile.
-  try {
-    const { universalSave } = await import('social-dl')
-    if (typeof universalSave === 'function') {
-      await universalSave(url, out)
-      if (fs.existsSync(out) && fs.statSync(out).size > 0) return out
-    }
-  } catch {}
+  // yt-dlp saja (sudah dipasang di Dockerfile). Package downloader lama
+  // sudah ditarik dari npm, jangan diimpor lagi di mana pun.
   const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
-  await run(`yt-dlp --no-playlist -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b" --merge-output-format mp4 -o ${q(out)} ${q(url)}`)
+  await run(`yt-dlp --no-playlist --js-runtimes node -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b" --merge-output-format mp4 -o ${q(out)} ${q(url)}`)
   if (!fs.existsSync(out) || fs.statSync(out).size === 0) throw new Error('Download gagal')
   return out
 }

@@ -32,7 +32,7 @@ module.exports = {
         };
 
         try {
-            await updateProgress(25, 'Downloading with social-dl...');
+            await updateProgress(25, 'Mengunduh video...');
             const media = await socialDl.downloadTikTok(url);
             await updateProgress(90, media.mediaType === 'photo' ? 'Preparing photo carousel...' : 'Processing media...');
             await updateProgress(100, 'Done!');

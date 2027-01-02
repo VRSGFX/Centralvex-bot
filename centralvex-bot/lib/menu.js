@@ -329,11 +329,58 @@ export function buildMenuSections({ prefix = config.prefix || '.', isOwner = fal
 // Tombol Contact Owner untuk SEMUA respon teks bot. Diklik -> terkirim
 // ".owner" -> handler membalas kartu kontak owner.
 export const OWNER_NUMBER = OWNER_WA
+
+// ---- message builder pesan rich (list/tombol) ----
+// Pesan interaktif WhatsApp gampang hilang diam-diam kalau strukturnya
+// malformed (section/row kebanyakan, judul kepanjangan, rowId kosong).
+// Builder ini menormalisasi payload ke batas WhatsApp sebelum dikirim:
+// maks 10 section, maks 10 row per section, judul row maks 24 karakter,
+// deskripsi maks 72, rowId wajib ada dan unik. Pengiriman yang gagal
+// atau tidak mengembalikan pesan selalu jatuh ke teks biasa di pemanggil,
+// jadi rich message tidak pernah hilang tanpa jejak.
+export function buildListMessage({ text, footer, title, buttonText, sections, mentions } = {}) {
+  const seen = new Set()
+  const cleanSections = (Array.isArray(sections) ? sections : [])
+    .slice(0, 10)
+    .map(section => ({
+      title: String(section?.title || 'Menu').slice(0, 24),
+      rows: (Array.isArray(section?.rows) ? section.rows : [])
+        .filter(row => row?.rowId && !seen.has(row.rowId) && seen.add(row.rowId))
+        .slice(0, 10)
+        .map(row => ({
+          title: String(row.title || row.rowId).slice(0, 24),
+          description: String(row.description || '').slice(0, 72),
+          rowId: String(row.rowId)
+        }))
+    }))
+    .filter(section => section.rows.length)
+  if (!cleanSections.length) return null
+  return {
+    text: String(text || ''),
+    footer: String(footer || 'Cench Bot • Powered by Centralvex').slice(0, 60),
+    title: String(title || 'List Menu').slice(0, 60),
+    buttonText: String(buttonText || 'List Menu').slice(0, 20),
+    sections: cleanSections,
+    ...(mentions?.length ? { mentions } : {})
+  }
+}
+
+export function buildButtonMessage({ text, footer, buttons } = {}) {
+  const cleanButtons = (Array.isArray(buttons) ? buttons : [])
+    .filter(b => b?.text && b?.id)
+    .slice(0, 3)
+    .map(b => ({ text: String(b.text).slice(0, 25), id: String(b.id) }))
+  if (!cleanButtons.length) return { text: String(text || '') }
+  return {
+    text: String(text || ''),
+    footer: String(footer || 'Cench Bot • Powered by Centralvex').slice(0, 60),
+    nativeFlow: cleanButtons
+  }
+}
+
 export function contactButton(text, extra = {}) {
   return {
-    text,
-    footer: 'Cench Bot • Powered by Centralvex',
-    nativeFlow: [{ text: '📞 Contact Owner', id: '.owner' }],
+    ...buildButtonMessage({ text, buttons: [{ text: '📞 Contact Owner', id: '.owner' }] }),
     ...extra
   }
 }
@@ -377,7 +424,7 @@ export async function sendListMenu(sock, m, pushname = 'User', options = {}) {
   }
 
   try {
-    const sent = await sock.sendMessage(jid, {
+    const listPayload = buildListMessage({
       text: (bannerSent ? '' : info + '\n\n') +
         '👇 Ketuk *List Menu* di bawah buat pilih perintah. Sekali pilih, perintahnya langsung jalan.',
       footer: 'Cench Bot • Powered by Centralvex',
@@ -385,7 +432,9 @@ export async function sendListMenu(sock, m, pushname = 'User', options = {}) {
       buttonText: 'List Menu',
       sections,
       mentions
-    }, { quoted: m })
+    })
+    if (!listPayload) throw new Error('sections list menu kosong setelah divalidasi')
+    const sent = await sock.sendMessage(jid, listPayload, { quoted: m })
     if (!sent) throw new Error('kirim list menu tidak mengembalikan pesan')
     return sent
   } catch (err) {
@@ -400,4 +449,3 @@ export async function sendListMenu(sock, m, pushname = 'User', options = {}) {
   }
 }
 export const sendMainMenu = sendMenu
-
