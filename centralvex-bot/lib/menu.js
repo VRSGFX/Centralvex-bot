@@ -1,10 +1,68 @@
 import fs from 'fs'
+import os from 'os'
+import path from 'path'
 import { execFile } from 'child_process'
 import config from '../config.js'
 import { getDb } from './db.js'
 
 export const BANNER = './data/banner.jpg'
 export const BANNER_VIDEO = './data/banner.mp4'   // diisi lewat ".setbanner video" (reply video)
+
+// ---- banner foto: WAJIB JPEG valid ----
+// Foto dari WhatsApp bisa webp/png/dll. Kalau buffer mentah itu disimpan sebagai
+// banner.jpg lalu dikirim sebagai header list interaktif, WhatsApp bisa
+// menolak/menyembunyikan pesannya tanpa error ke bot -> .menu diam tidak muncul.
+// Jadi banner selalu dinormalisasi ke JPEG valid, dan pengiriman menu selalu
+// punya fallback supaya .menu tidak pernah diam tanpa respon.
+export function isValidJpegBuffer(buf) {
+  return Buffer.isBuffer(buf) && buf.length > 4 &&
+    buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff &&
+    buf[buf.length - 2] === 0xff && buf[buf.length - 1] === 0xd9
+}
+
+export async function normalizeBannerImage(input) {
+  if (!Buffer.isBuffer(input) || !input.length) throw new Error('foto banner kosong')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvx-banner-'))
+  const src = path.join(dir, 'input')
+  const out = path.join(dir, 'banner.jpg')
+  try {
+    fs.writeFileSync(src, input)
+    await new Promise((resolve, reject) => execFile(
+      'ffmpeg',
+      ['-y', '-i', src, '-frames:v', '1', '-vf', "scale='min(1280,iw)':-2,format=yuvj420p", '-q:v', '3', out],
+      { timeout: 30000 },
+      (err, stdout, stderr) => err
+        ? reject(new Error('ffmpeg gagal konversi foto: ' + String(stderr || err.message).split('\n').filter(Boolean).pop()))
+        : resolve()
+    ))
+    const jpeg = fs.readFileSync(out)
+    if (!isValidJpegBuffer(jpeg)) throw new Error('hasil konversi banner bukan JPEG valid')
+    return jpeg
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch {}
+  }
+}
+
+// Baca banner yang siap kirim. Banner lama yang ternyata bukan JPEG (webp/png
+// mentah dari .setbanner versi lama) dikonversi di tempat; kalau gagal,
+// kembalikan null supaya menu dikirim tanpa gambar, bukan diam.
+export async function readValidBanner() {
+  try {
+    if (!fs.existsSync(BANNER)) return null
+    const raw = fs.readFileSync(BANNER)
+    if (isValidJpegBuffer(raw)) return raw
+    const jpeg = await normalizeBannerImage(raw)
+    fs.mkdirSync('./data', { recursive: true })
+    const tmpFile = BANNER + '.tmp'
+    fs.writeFileSync(tmpFile, jpeg)
+    fs.renameSync(tmpFile, BANNER)
+    thumbCache = { mtime: 0, buf: null }
+    return jpeg
+  } catch (e) {
+    console.error('[MENU BANNER INVALID]', e?.message || e)
+    return null
+  }
+}
 
 const OWNER_WA = String(
   config.owner || '6285726893424'
@@ -189,15 +247,18 @@ export async function sendMenu(
     }
   }
 
-  if (!sent && fs.existsSync(BANNER)) {
-    try {
-      sent = await sock.sendMessage(
-        jid,
-        { image: fs.readFileSync(BANNER), caption: text, mentions, ...extra },
-        sendOptions
-      )
-    } catch (err) {
-      console.error('[MENU IMAGE ERROR]', err)
+  if (!sent) {
+    const banner = await readValidBanner()
+    if (banner) {
+      try {
+        sent = await sock.sendMessage(
+          jid,
+          { image: banner, caption: text, mentions, mimetype: 'image/jpeg', ...extra },
+          sendOptions
+        )
+      } catch (err) {
+        console.error('[MENU IMAGE ERROR]', err)
+      }
     }
   }
 
@@ -286,17 +347,27 @@ export async function sendListMenu(sock, m, pushname = 'User', options = {}) {
   const sections = buildMenuSections({ isOwner: options.isOwner, menuData: options.menuData })
   const caption = info + '\n\n👇 Ketuk *List Menu* di bawah buat pilih perintah. Sekali pilih, perintahnya langsung jalan.'
   // SATU pesan saja: banner + caption info + tombol List Menu menyatu,
-  // kayak contoh XemoBot. Tanpa banner, teks info + tombol yang sama.
-  const content = fs.existsSync(BANNER)
-    ? { image: fs.readFileSync(BANNER), caption }
+  // kayak contoh XemoBot. Tanpa banner valid, teks info + tombol yang sama.
+  // Banner tidak valid / kirim list gagal -> fallback ke sendMenu (banner+caption
+  // teks, atau teks saja) supaya .menu SELALU muncul, tidak diam.
+  const banner = await readValidBanner()
+  const content = banner
+    ? { image: banner, caption, mimetype: 'image/jpeg' }
     : { text: caption }
-  return sock.sendMessage(jid, {
-    ...content,
-    footer: 'Cench Bot • Powered by Centralvex',
-    title: 'List Menu',
-    buttonText: 'List Menu',
-    sections,
-    mentions
-  }, { quoted: m })
+  try {
+    const sent = await sock.sendMessage(jid, {
+      ...content,
+      footer: 'Cench Bot • Powered by Centralvex',
+      title: 'List Menu',
+      buttonText: 'List Menu',
+      sections,
+      mentions
+    }, { quoted: m })
+    if (!sent) throw new Error('kirim list menu tidak mengembalikan pesan')
+    return sent
+  } catch (err) {
+    console.error('[MENU LIST ERROR] fallback ke menu teks:', err?.message || err)
+    return sendMenu(sock, m, pushname, options)
+  }
 }
 export const sendMainMenu = sendMenu
