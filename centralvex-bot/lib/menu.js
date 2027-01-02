@@ -345,18 +345,41 @@ export async function sendListMenu(sock, m, pushname = 'User', options = {}) {
   const mentions = senderJid ? [senderJid] : []
   const info = getMenuText({ pushname, mentionTag: digitsOf(senderJid), showCategories: false, ...options })
   const sections = buildMenuSections({ isOwner: options.isOwner, menuData: options.menuData })
-  const caption = info + '\n\n👇 Ketuk *List Menu* di bawah buat pilih perintah. Sekali pilih, perintahnya langsung jalan.'
-  // SATU pesan saja: banner + caption info + tombol List Menu menyatu,
-  // kayak contoh XemoBot. Tanpa banner valid, teks info + tombol yang sama.
-  // Banner tidak valid / kirim list gagal -> fallback ke sendMenu (banner+caption
-  // teks, atau teks saja) supaya .menu SELALU muncul, tidak diam.
-  const banner = await readValidBanner()
-  const content = banner
-    ? { image: banner, caption, mimetype: 'image/jpeg' }
-    : { text: caption }
+
+  // Bukti live di grup Bos: pesan list interaktif BERHEADER GAMBAR hilang
+  // diam-diam (tidak terlihat, tidak throw), walau banner sudah JPEG valid.
+  // Jadi JANGAN gabung banner ke pesan list. Strategi yang terjamin terlihat:
+  //   1) banner sebagai pesan gambar/video BIASA + caption info, lalu
+  //   2) List Menu sebagai pesan list TEKS tanpa header gambar
+  //      (bentuk ini terbukti muncul di screenshot Bos).
+  // Kalau salah satu gagal, yang lain tetap jalan; kalau list gagal,
+  // fallback menu teks penuh. .menu tidak boleh diam tanpa pesan terlihat.
+  let bannerSent = null
+  try {
+    if (fs.existsSync(BANNER_VIDEO)) {
+      bannerSent = await sock.sendMessage(
+        jid,
+        { video: fs.readFileSync(BANNER_VIDEO), mimetype: 'video/mp4', gifPlayback: true, caption: info, mentions },
+        { quoted: m }
+      )
+    } else {
+      const banner = await readValidBanner()
+      if (banner) {
+        bannerSent = await sock.sendMessage(
+          jid,
+          { image: banner, caption: info, mentions, mimetype: 'image/jpeg' },
+          { quoted: m }
+        )
+      }
+    }
+  } catch (err) {
+    console.error('[MENU BANNER ERROR] lanjut ke list teks:', err?.message || err)
+  }
+
   try {
     const sent = await sock.sendMessage(jid, {
-      ...content,
+      text: (bannerSent ? '' : info + '\n\n') +
+        '👇 Ketuk *List Menu* di bawah buat pilih perintah. Sekali pilih, perintahnya langsung jalan.',
       footer: 'Cench Bot • Powered by Centralvex',
       title: 'List Menu',
       buttonText: 'List Menu',
@@ -367,7 +390,14 @@ export async function sendListMenu(sock, m, pushname = 'User', options = {}) {
     return sent
   } catch (err) {
     console.error('[MENU LIST ERROR] fallback ke menu teks:', err?.message || err)
+    if (bannerSent) {
+      // Banner+info sudah terlihat; kirim daftar kategori sebagai teks biasa
+      // supaya perintah tetap bisa dipilih/diketik, tanpa mengulang banner.
+      const full = getMenuText({ pushname, mentionTag: digitsOf(senderJid), ...options })
+      return sock.sendMessage(jid, { text: full, mentions }, { quoted: m })
+    }
     return sendMenu(sock, m, pushname, options)
   }
 }
 export const sendMainMenu = sendMenu
+
