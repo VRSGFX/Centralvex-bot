@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url'
 import { downloadMediaMessage, downloadContentFromMessage } from './baileys-adapter.js'
 import pino from 'pino'
 import config from '../config.js'
-import { sendMenu, sendListMenu, contactButton, OWNER_NUMBER, BANNER, BANNER_VIDEO, channelContext, channelCardMode } from './menu.js'
+import { sendMenu, sendListMenu, contactButton, OWNER_NUMBER, BANNER, BANNER_VIDEO, channelContext, channelCardMode, normalizeBannerImage } from './menu.js'
 import { runGroupCommand } from './groupevents.js'
 import { runC1 } from './privacy.js'
 import { createJadibot, isMessageForwardingEnabled, setMessageForwardingEnabled } from './jadibot.js'
@@ -87,8 +87,17 @@ const getText = (msg) => {
       if (selected) return String(selected)
     } catch {}
   }
-  return msg?.buttonsResponseMessage?.selectedButtonId ||
-    msg?.listResponseMessage?.singleSelectReply?.selectedRowId || ''
+  const selected = msg?.buttonsResponseMessage?.selectedButtonId ||
+    msg?.listResponseMessage?.singleSelectReply?.selectedRowId ||
+    msg?.templateButtonReplyMessage?.selectedId || ''
+  if (selected) return selected
+  // Klik tombol nativeFlow di sebagian WA terkirim sebagai teks labelnya
+  // saja ("📞 Contact Owner"), bukan id ".owner" -> petakan ke .owner.
+  const label = msg?.interactiveResponseMessage?.body?.text ||
+    msg?.buttonsResponseMessage?.selectedDisplayText ||
+    msg?.templateButtonReplyMessage?.selectedDisplayText || ''
+  if (/contact owner/i.test(label)) return '.owner'
+  return ''
 }
 
 // buka bungkus pesan (sekali lihat, ephemeral, dll)
@@ -265,7 +274,8 @@ export async function handle(sock, m, options = {}) {
   const isOwner = isSubbot
     ? (!m.key.fromMe && ids.includes(config.owner))
     : (!!m.key.fromMe || ids.includes(config.owner))
-  const text = getText(unwrap(m.message)).trim()
+  const rawText = getText(unwrap(m.message)).trim()
+  const text = /^📞?\s*contact owner$/i.test(rawText) ? `${config.prefix}owner` : rawText
   const senderKey = m.key.participant || m.key.remoteJid
 
   // MODE AMAN 1 NOMOR: bot terpasang di nomor WA Bos sendiri.
@@ -429,23 +439,38 @@ export async function handle(sock, m, options = {}) {
       return sock.sendMessage(m.chat, { text: t }, { quoted: m })
     }
   }
-  // respon menu: tombol Contact Owner + kartu saluran (kalau diaktifkan)
+  // respon menu/allmenu/menu kategori: TANPA tombol Contact Owner (permintaan Bos)
   const replyMenu = async (t) => {
     const contextInfo = await channelContext(sock)
-    try {
-      return await sock.sendMessage(m.chat, contactButton(t, contextInfo ? { contextInfo } : {}), { quoted: m })
-    } catch {
-      return sock.sendMessage(m.chat, { text: t, ...(contextInfo ? { contextInfo } : {}) }, { quoted: m })
-    }
+    return sock.sendMessage(m.chat, {
+      text: t,
+      footer: 'Cench Bot • Powered by Centralvex',
+      ...(contextInfo ? { contextInfo } : {})
+    }, { quoted: m })
   }
   const react = (e) => sock.sendMessage(m.chat, { react: { text: e, key: m.key } })
 
   if (cmd === 'owner') {
-    const vcard = 'BEGIN:VCARD\nVERSION:3.0\nFN:Centralvex Owner\nTEL;type=CELL;type=VOICE;waid=' + OWNER_NUMBER + ':+' + OWNER_NUMBER + '\nEND:VCARD'
-    await sock.sendMessage(m.chat, {
-      contacts: { displayName: 'Centralvex Owner', contacts: [{ vcard }] }
-    }, { quoted: m }).catch(() => {})
-    return reply(`👑 *Owner Cench Bot: Centralvex*\n📞 wa.me/${OWNER_NUMBER}\nMau premium / akses .bot / tanya-tanya, langsung chat Bos ya kak.`)
+    const num = String(OWNER_NUMBER || config.owner || '').replace(/\D/g, '')
+    const vcard = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'N:Centralvex;Owner;;;',
+      'FN:Centralvex Owner',
+      `TEL;type=CELL;type=VOICE;waid=${num}:+${num}`,
+      'END:VCARD'
+    ].join('\n')
+    try {
+      await sock.sendMessage(m.chat, {
+        contacts: { displayName: 'Centralvex Owner', contacts: [{ displayName: 'Centralvex Owner', vcard }] }
+      }, { quoted: m })
+    } catch (e) {
+      console.log('[owner] kirim kartu kontak gagal:', short(e))
+    }
+    // cadangan teks polos (tanpa tombol) supaya kontak tetap bisa diklik
+    return sock.sendMessage(m.chat, {
+      text: `👑 *Owner Cench Bot: Centralvex*\n📞 https://wa.me/${num}\nMau premium / akses .bot / tanya-tanya, langsung chat Bos ya kak.`
+    }, { quoted: m })
   }
   if (cmd === 'bot') {
     const cinfo = ctxOf(m)
@@ -952,13 +977,23 @@ export async function handle(sock, m, options = {}) {
     }
 
     if (!img) return reply(`Reply sebuah foto dengan ${config.prefix}setbanner\nBanner video: reply video dengan ${config.prefix}setbanner video\nHapus banner video: ${config.prefix}setbanner reset`)
+    await react('⏳')
     try {
-      fs.writeFileSync(BANNER, await dl(sock, img))
+      // Foto WA bisa webp/png: normalisasi dulu ke JPEG valid (maks lebar 1280).
+      // Tulis ke file sementara lalu rename, supaya banner lama tidak rusak
+      // kalau download/konversi gagal di tengah jalan.
+      const jpeg = await normalizeBannerImage(await dl(sock, img))
+      const tmpBanner = BANNER + '.tmp'
+      fs.writeFileSync(tmpBanner, jpeg)
+      fs.renameSync(tmpBanner, BANNER)
+      try { fs.unlinkSync('./data/banner-thumb.jpg') } catch {}
       try { fs.unlinkSync(BANNER_VIDEO) } catch {}   // banner foto baru menggantikan banner video
-      return reply('✅ Banner berhasil diganti. Coba ketik .menu')
+      await react('✅')
+      return reply(`✅ Banner berhasil diganti (${(jpeg.length / 1024).toFixed(0)} KB, JPEG). Coba ketik ${config.prefix}menu`)
     } catch (e) {
       console.log('[cvx] setbanner gagal:', short(e))
-      return reply('❌ Gagal ambil foto: ' + short(e))
+      await react('❌')
+      return reply('❌ Gagal pasang banner foto: ' + short(e) + '\nBanner lama tidak berubah. Coba reply foto lain.')
     }
   }
 
@@ -1591,8 +1626,10 @@ export async function handle(sock, m, options = {}) {
 
   // .owner : kirim kontak owner sebagai vCard
   if (cmd === 'owner') {
-    const vcard = `BEGIN:VCARD\nVERSION:3.0\nFN:${config.by}\nTEL;type=CELL;type=VOICE;waid=${config.owner}:+${config.owner}\nEND:VCARD`
-    return sock.sendMessage(m.chat, { contacts: { displayName: config.by, contacts: [{ vcard }] } }, { quoted: m })
+    const num = String(config.owner || '').replace(/\D/g, '')
+    const vcard = ['BEGIN:VCARD', 'VERSION:3.0', 'N:Centralvex;Owner;;;', 'FN:Centralvex Owner', `TEL;type=CELL;type=VOICE;waid=${num}:+${num}`, 'END:VCARD'].join('\n')
+    await sock.sendMessage(m.chat, { contacts: { displayName: 'Centralvex Owner', contacts: [{ displayName: 'Centralvex Owner', vcard }] } }, { quoted: m }).catch((e) => console.log('[owner] kartu kontak gagal:', short(e)))
+    return sock.sendMessage(m.chat, { text: `👑 *Owner Cench Bot: Centralvex*\n📞 https://wa.me/${num}` }, { quoted: m })
   }
 
   // .game : daftar game / mulai game teks (suit battle, tebak angka)
