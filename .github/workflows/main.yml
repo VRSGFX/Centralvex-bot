@@ -1,31 +1,34 @@
-name: Pindah lib ke dalam centralvex-bot
+name: Pindah lib dan src ke centralvex-bot
 
 on:
   workflow_dispatch:
   push:
     paths:
       - 'lib/**'
+      - 'src/**'
 
 permissions:
   contents: write
 
 jobs:
-  move-lib:
+  move:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Pindahkan lib/ ke centralvex-bot/lib/
+      - name: Pindahkan lib/ dan src/ ke centralvex-bot/
         run: |
-          if [ -d lib ]; then
-            mkdir -p centralvex-bot/lib
-            cp -rf lib/. centralvex-bot/lib/
-            rm -rf lib
-            echo "lib berhasil dipindah ke centralvex-bot/lib"
-          else
-            echo "Folder lib di luar tidak ada, tidak ada yang dipindah"
-          fi
+          for d in lib src; do
+            if [ -d "$d" ]; then
+              mkdir -p "centralvex-bot/$d"
+              cp -rf "$d/." "centralvex-bot/$d/"
+              rm -rf "$d"
+              echo "$d dipindah ke centralvex-bot/$d"
+            else
+              echo "Folder $d di luar tidak ada"
+            fi
+          done
 
       - name: Commit dan push
         run: |
@@ -35,6 +38,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "Tidak ada perubahan"
           else
-            git commit -m "Pindah lib ke dalam centralvex-bot/lib"
+            git commit -m "Pindah lib dan src ke centralvex-bot"
             git push
           fi
